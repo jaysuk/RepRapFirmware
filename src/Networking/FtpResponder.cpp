@@ -14,8 +14,78 @@
 #include "NetworkInterface.h"
 #include <Platform/Platform.h>
 
+// Parse the "<timeval> <pathname>" argument of an MFMT command (draft-somers-ftp-mfxx).
+// timeval is a 14-digit YYYYMMDDHHMMSS stamp, optionally followed by ".sss" fractional seconds which we ignore.
+// On success returns a pointer to the pathname portion and sets outTime; returns nullptr if the timeval is malformed.
+static const char *_ecv_array _ecv_null ParseFtpTimeval(const char *_ecv_array args, time_t& outTime) noexcept
+{
+	size_t i = 0;
+	while (isDigit(args[i]))
+	{
+		++i;
+	}
+	if (i < 14)
+	{
+		return nullptr;
+	}
+
+	auto ReadField = [args](size_t start, size_t len) -> int
+	{
+		int val = 0;
+		for (size_t j = 0; j < len; ++j)
+		{
+			val = val * 10 + (args[start + j] - '0');
+		}
+		return val;
+	};
+
+	tm timeInfo = {};
+	timeInfo.tm_year = ReadField(0, 4) - 1900;
+	timeInfo.tm_mon  = ReadField(4, 2) - 1;
+	timeInfo.tm_mday = ReadField(6, 2);
+	timeInfo.tm_hour = ReadField(8, 2);
+	timeInfo.tm_min  = ReadField(10, 2);
+	timeInfo.tm_sec  = ReadField(12, 2);
+	outTime = mktime(&timeInfo);
+
+	if (args[i] == '.')				// skip optional fractional seconds
+	{
+		++i;
+		while (isDigit(args[i]))
+		{
+			++i;
+		}
+	}
+	while (args[i] == ' ' || args[i] == '\t')
+	{
+		++i;
+	}
+	return (args[i] != 0) ? args + i : nullptr;
+}
+
+// Append one RFC 3659 MLSx fact line (used by both MLST and MLSD) to the given buffer.
+static void AppendMlsxEntry(OutputBuffer *buf, bool isDirectory, bool isCurrentDir, uint32_t size, time_t modTime, const char *_ecv_array name) noexcept
+{
+	tm timeInfo;
+	gmtime_r(&modTime, &timeInfo);
+	if (isDirectory)
+	{
+		buf->catf("type=%s;modify=%04d%02d%02d%02d%02d%02d; %s\r\n",
+					isCurrentDir ? "cdir" : "dir",
+					timeInfo.tm_year + 1900, timeInfo.tm_mon + 1, timeInfo.tm_mday, timeInfo.tm_hour, timeInfo.tm_min, timeInfo.tm_sec,
+					name);
+	}
+	else
+	{
+		buf->catf("type=file;size=%lu;modify=%04d%02d%02d%02d%02d%02d; %s\r\n",
+					size,
+					timeInfo.tm_year + 1900, timeInfo.tm_mon + 1, timeInfo.tm_mday, timeInfo.tm_hour, timeInfo.tm_min, timeInfo.tm_sec,
+					name);
+	}
+}
+
 FtpResponder::FtpResponder(NetworkResponder *_ecv_from _ecv_null n) noexcept
-	: UploadingNetworkResponder(n), dataSocket(nullptr), passivePort(0), passivePortOpenTime(0), dataBuf(nullptr), haveFileToMove(false)
+	: UploadingNetworkResponder(n), dataSocket(nullptr), passivePort(0), passivePortOpenTime(0), dataBuf(nullptr), restartPosition(0), haveFileToMove(false)
 {
 }
 
@@ -30,6 +100,7 @@ bool FtpResponder::TryAccept(Socket *_ecv_from s, NetworkProtocol protocol) noex
 			clientPointer = 0;
 			skt = s;
 			dataConnectionTls = false;		// default per RFC 4217: client must send PROT P to use TLS on the data channel
+			restartPosition = 0;
 			if (reprap.Debug(Module::Webserver))
 			{
 				debugPrintf("FTP connection accepted\n");
@@ -498,6 +569,7 @@ void FtpResponder::ProcessLine() noexcept
 	case ResponderState::authenticating:
 		haveFileToMove = false;
 		filenameBeingProcessed.Clear();
+		restartPosition = 0;
 
 		// don't check the user name
 		if (StringStartsWith(clientMessage, "USER"))
@@ -552,6 +624,11 @@ void FtpResponder::ProcessLine() noexcept
 								"PASV\r\n"
 								"PBSZ\r\n"
 								"PROT\r\n"
+								"SIZE\r\n"
+								"MDTM\r\n"
+								"MFMT\r\n"
+								"REST STREAM\r\n"
+								"MLST type*;size*;modify*;\r\n"
 								"211 End\r\n"
 							);
 			}
@@ -559,6 +636,11 @@ void FtpResponder::ProcessLine() noexcept
 			{
 				outBuf->copy(	"211-Features:\r\n"
 								"PASV\r\n"
+								"SIZE\r\n"
+								"MDTM\r\n"
+								"MFMT\r\n"
+								"REST STREAM\r\n"
+								"MLST type*;size*;modify*;\r\n"
 								"211 End\r\n"
 							);
 			}
@@ -625,6 +707,112 @@ void FtpResponder::ProcessLine() noexcept
 			}
 			Commit(ResponderState::reading);
 		}
+		// get file size
+		else if (StringStartsWith(clientMessage, "SIZE"))
+		{
+			const char *_ecv_array const filename = GetParameter("SIZE");
+			FileStore * const f = GetPlatform().OpenFile(currentDirectory.c_str(), filename, OpenMode::read);
+			if (f != nullptr)
+			{
+				outBuf->printf("213 %lu\r\n", f->Length());
+				f->Close();
+			}
+			else
+			{
+				outBuf->copy("550 Could not get file size.\r\n");
+			}
+			Commit(ResponderState::reading);
+		}
+		// get file modification time
+		else if (StringStartsWith(clientMessage, "MDTM"))
+		{
+			const char *_ecv_array const filename = GetParameter("MDTM");
+			String<MaxFilenameLength> location;
+			if (MassStorage::CombineName(location.GetRef(), currentDirectory.c_str(), filename) && MassStorage::FileExists(location.c_str()))
+			{
+				tm timeInfo;
+				const time_t modTime = MassStorage::GetLastModifiedTime(location.c_str());
+				gmtime_r(&modTime, &timeInfo);
+				outBuf->printf("213 %04d%02d%02d%02d%02d%02d\r\n",
+								timeInfo.tm_year + 1900, timeInfo.tm_mon + 1, timeInfo.tm_mday, timeInfo.tm_hour, timeInfo.tm_min, timeInfo.tm_sec);
+			}
+			else
+			{
+				outBuf->copy("550 File not found.\r\n");
+			}
+			Commit(ResponderState::reading);
+		}
+		// set file modification time
+		else if (StringStartsWith(clientMessage, "MFMT"))
+		{
+			const char *_ecv_array const args = GetParameter("MFMT");
+			time_t newTime;
+			const char *_ecv_array const filename = ParseFtpTimeval(args, newTime);
+			String<MaxFilenameLength> location;
+			if (filename != nullptr
+				&& MassStorage::CombineName(location.GetRef(), currentDirectory.c_str(), filename)
+				&& MassStorage::FileExists(location.c_str())
+				&& MassStorage::SetLastModifiedTime(location.c_str(), newTime))
+			{
+				outBuf->printf("213 Modify=%.14s; %s\r\n", args, filename);
+			}
+			else if (filename == nullptr)
+			{
+				outBuf->copy("501 Invalid parameters.\r\n");
+			}
+			else
+			{
+				outBuf->copy("550 Could not set file modification time.\r\n");
+			}
+			Commit(ResponderState::reading);
+		}
+		// list single object properties (machine-readable, RFC 3659)
+		else if (StringStartsWith(clientMessage, "MLST"))
+		{
+			const char *_ecv_array const pathname = GetParameter("MLST");
+			const bool isCurrentDir = (pathname[0] == 0);
+			const char *_ecv_array const displayName = isCurrentDir ? "." : pathname;
+			String<MaxFilenameLength> location;
+			FileStore *_ecv_null f = nullptr;
+			if (MassStorage::CombineName(location.GetRef(), currentDirectory.c_str(), displayName) && MassStorage::DirectoryExists(location.c_str()))
+			{
+				const time_t modTime = MassStorage::GetLastModifiedTime(location.c_str());
+				outBuf->printf("250-Listing %s\r\n ", displayName);
+				AppendMlsxEntry(outBuf, true, isCurrentDir, 0, modTime, displayName);
+				outBuf->cat("250 End\r\n");
+			}
+			else if ((f = GetPlatform().OpenFile(currentDirectory.c_str(), pathname, OpenMode::read)) != nullptr)
+			{
+				const uint32_t size = f->Length();
+				f->Close();
+				const time_t modTime = MassStorage::GetLastModifiedTime(location.c_str());
+				outBuf->printf("250-Listing %s\r\n ", displayName);
+				AppendMlsxEntry(outBuf, false, false, size, modTime, displayName);
+				outBuf->cat("250 End\r\n");
+			}
+			else
+			{
+				outBuf->copy("550 Could not get file information.\r\n");
+			}
+			Commit(ResponderState::reading);
+		}
+		// set restart position for the next STOR/APPE/RETR
+		else if (StringStartsWith(clientMessage, "REST"))
+		{
+			const char *_ecv_array const posStr = GetParameter("REST");
+			const char *_ecv_array endPtr;
+			const uint32_t pos = StrToU32(posStr, &endPtr);
+			if (endPtr != posStr)
+			{
+				restartPosition = pos;
+				outBuf->printf("350 Restarting at %lu. Send STORE or RETRIEVE to initiate transfer.\r\n", pos);
+			}
+			else
+			{
+				outBuf->copy("501 Invalid restart position.\r\n");
+			}
+			Commit(ResponderState::reading);
+		}
 		// enter passive mode mode
 		else if (StringEqualsIgnoreCase(clientMessage, "PASV"))
 		{
@@ -654,7 +842,8 @@ void FtpResponder::ProcessLine() noexcept
 			Commit(ResponderState::waitingForPasvPort);
 		}
 		// PASV commands are not supported in this state
-		else if (StringStartsWith(clientMessage, "LIST") || StringStartsWith(clientMessage, "RETR") || StringStartsWith(clientMessage, "STOR"))
+		else if (StringStartsWith(clientMessage, "LIST") || StringStartsWith(clientMessage, "RETR") || StringStartsWith(clientMessage, "STOR")
+				 || StringStartsWith(clientMessage, "MLSD") || StringStartsWith(clientMessage, "APPE"))
 		{
 			outBuf->copy("425 Use PASV first.\r\n");
 			Commit(ResponderState::reading);
@@ -806,6 +995,55 @@ void FtpResponder::ProcessLine() noexcept
 				Commit(ResponderState::pasvPortOpened);
 			}
 		}
+		// list directory entries (machine-readable, RFC 3659)
+		else if (StringStartsWith(clientMessage, "MLSD"))
+		{
+			const char *_ecv_array const pathname = GetParameter("MLSD");
+			String<MaxFilenameLength> location;
+			MassStorage::CombineName(location.GetRef(), currentDirectory.c_str(), pathname);
+			if (MassStorage::DirectoryExists(location.c_str()))
+			{
+				outBuf->copy("150 Here comes the directory listing.\r\n");
+				Commit(ResponderState::sendingPasvData);
+
+				FileInfo fileInfo;
+				if (MassStorage::FindFirst(location.c_str(), fileInfo))
+				{
+					do {
+						AppendMlsxEntry(dataBuf, fileInfo.isDirectory, false, fileInfo.size, fileInfo.lastModified, fileInfo.fileName.c_str());
+					} while (MassStorage::FindNext(fileInfo));
+				}
+
+				if (dataBuf->Length() == 0)
+				{
+					// Send an empty line if the directory is empty, else we encounter a quirk with
+					// MbedTls because then it fails to shut down the TLS connection correctly
+					dataBuf->copy("\r\n");
+				}
+			}
+			else
+			{
+				outBuf->copy("550 Directory not found.\r\n");
+				Commit(ResponderState::pasvPortOpened);
+			}
+		}
+		// set restart position for the next STOR/APPE/RETR
+		else if (StringStartsWith(clientMessage, "REST"))
+		{
+			const char *_ecv_array const posStr = GetParameter("REST");
+			const char *_ecv_array endPtr;
+			const uint32_t pos = StrToU32(posStr, &endPtr);
+			if (endPtr != posStr)
+			{
+				restartPosition = pos;
+				outBuf->printf("350 Restarting at %lu. Send STORE or RETRIEVE to initiate transfer.\r\n", pos);
+			}
+			else
+			{
+				outBuf->copy("501 Invalid restart position.\r\n");
+			}
+			Commit(ResponderState::pasvPortOpened);
+		}
 		// switch transfer mode (sends response, but doesn't have any effects)
 		else if (StringStartsWith(clientMessage, "TYPE"))
 		{
@@ -832,7 +1070,46 @@ void FtpResponder::ProcessLine() noexcept
 			filenameBeingProcessed.Clear();
 
 			const char *_ecv_array const filename = GetParameter("STOR");
-			if (StartUpload(currentDirectory.c_str(), filename, OpenMode::write))
+			const uint32_t restartAt = restartPosition;
+			restartPosition = 0;
+
+			bool ok;
+			if (restartAt == 0)
+			{
+				ok = StartUpload(currentDirectory.c_str(), filename, OpenMode::write);
+			}
+			else
+			{
+				// Streamed FTP can only resume by appending, so only honour REST if it matches the file's current size
+				FileStore *_ecv_null const existing = GetPlatform().OpenFile(currentDirectory.c_str(), filename, OpenMode::read);
+				const uint32_t currentSize = (existing != nullptr) ? existing->Length() : 0;
+				if (existing != nullptr)
+				{
+					existing->Close();
+				}
+				ok = (existing != nullptr && currentSize == restartAt && StartUpload(currentDirectory.c_str(), filename, OpenMode::append));
+			}
+
+			if (ok)
+			{
+				outBuf->copy("150 OK to send data.\r\n");
+				Commit(ResponderState::uploading);
+			}
+			else
+			{
+				outBuf->copy("550 Failed to open file.\r\n");
+				Commit(ResponderState::reading);
+			}
+		}
+		// upload a file, appending to any existing content
+		else if (StringStartsWith(clientMessage, "APPE"))
+		{
+			haveFileToMove = false;
+			filenameBeingProcessed.Clear();
+			restartPosition = 0;
+
+			const char *_ecv_array const filename = GetParameter("APPE");
+			if (StartUpload(currentDirectory.c_str(), filename, OpenMode::append))
 			{
 				outBuf->copy("150 OK to send data.\r\n");
 				Commit(ResponderState::uploading);
@@ -847,14 +1124,22 @@ void FtpResponder::ProcessLine() noexcept
 		else if (StringStartsWith(clientMessage, "RETR"))
 		{
 			const char *_ecv_array const filename = GetParameter("RETR");
+			const uint32_t restartAt = restartPosition;
+			restartPosition = 0;
+
 			fileBeingSent = GetPlatform().OpenFile(currentDirectory.c_str(), filename, OpenMode::read);
-			if (fileBeingSent != nullptr)
+			if (fileBeingSent != nullptr && (restartAt == 0 || fileBeingSent->Seek(restartAt)))
 			{
 				outBuf->printf("150 Opening data connection for %s (%lu bytes).\r\n", filename, fileBeingSent->Length());
 				Commit(ResponderState::sendingPasvData);
 			}
 			else
 			{
+				if (fileBeingSent != nullptr)
+				{
+					fileBeingSent->Close();
+					fileBeingSent = nullptr;
+				}
 				outBuf->copy("550 Failed to open file.\r\n");
 				Commit(ResponderState::reading);
 			}

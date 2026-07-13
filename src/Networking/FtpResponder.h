@@ -44,6 +44,7 @@ protected:
 	TcpPort passivePort;
 	uint32_t passivePortOpenTime;
 	OutputBuffer *_ecv_null dataBuf;
+	uint32_t restartPosition;								// nonzero if REST was used to request a restart position for the next STOR/APPE/RETR
 
 	bool sendError;
 	bool haveCompleteLine;
