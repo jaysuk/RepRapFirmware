@@ -27,6 +27,7 @@ protected:
 	uint32_t uploadedBytes;								// how many bytes have already been written
 	bool uploadError;
 	bool dummyUpload;
+	bool appendUpload;										// true if we opened the real file directly (no temp-file-then-rename), because we're appending to it
 	static unsigned numUploads;
 	static unsigned numUploadErrors;
 #endif

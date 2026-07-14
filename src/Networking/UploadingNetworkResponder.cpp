@@ -14,7 +14,7 @@ unsigned UploadingNetworkResponder::numUploadErrors = 0;
 
 UploadingNetworkResponder::UploadingNetworkResponder(NetworkResponder *_ecv_from _ecv_null n) noexcept : NetworkResponder(n)
 #if HAS_MASS_STORAGE
-	, uploadError(false), dummyUpload(false)
+	, uploadError(false), dummyUpload(false), appendUpload(false)
 #endif
 {
 }
@@ -35,7 +35,12 @@ void UploadingNetworkResponder::CancelUpload() noexcept
 		fileBeingUploaded.Close();
 		if (!filenameBeingProcessed.IsEmpty())
 		{
-			(void)MassStorage::Delete(filenameBeingProcessed.GetRef(), ErrorMessageMode::messageAlways);
+			// In append mode we opened the real file directly (no temp-file-then-rename), so deleting it
+			// here would destroy the caller's pre-existing data, not just an abandoned temp upload.
+			if (!appendUpload)
+			{
+				(void)MassStorage::Delete(filenameBeingProcessed.GetRef(), ErrorMessageMode::messageAlways);
+			}
 			filenameBeingProcessed.Clear();
 		}
 	}
@@ -47,6 +52,11 @@ void UploadingNetworkResponder::CancelUpload() noexcept
 // Start writing to a new file, returning true if successful
 bool UploadingNetworkResponder::StartUpload(const char *_ecv_array folder, const char *_ecv_array fileName, const OpenMode mode, const uint32_t preAllocSize) noexcept
 {
+	// Appending must write directly to the real file: the usual temp-file-then-rename dance (below)
+	// uploads into a fresh "<name>.part" and then replaces the original with it, which for an append
+	// would discard the original's existing content instead of extending it.
+	appendUpload = (mode == OpenMode::append);
+
 	if (fileName[0] == 0 || StringEndsWithIgnoreCase(fileName, ".dummy"))
 	{
 		filenameBeingProcessed.Clear();
@@ -59,7 +69,7 @@ bool UploadingNetworkResponder::StartUpload(const char *_ecv_array folder, const
 			filenameBeingProcessed.Clear();
 			return false;
 		}
-		if (filenameBeingProcessed.cat(UPLOAD_EXTENSION))
+		if (!appendUpload && filenameBeingProcessed.cat(UPLOAD_EXTENSION))
 		{
 			filenameBeingProcessed.Clear();
 			return false;
@@ -111,10 +121,19 @@ void UploadingNetworkResponder::FinishUpload(uint32_t fileLength, time_t fileLas
 			fileBeingUploaded.Close();
 		}
 
-		// Delete the file again if an error has occurred
+		// Delete the file again if an error has occurred. Not applicable to an append upload: filenameBeingProcessed
+		// is the real file there (no temp-file-then-rename), so on error we just leave whatever was appended
+		// rather than destroying the caller's pre-existing data; on success there's nothing left to rename.
 		if (!filenameBeingProcessed.IsEmpty())
 		{
-			if (uploadError)
+			if (appendUpload)
+			{
+				if (!uploadError && fileLastModified != 0)
+				{
+					(void)MassStorage::SetLastModifiedTime(filenameBeingProcessed.c_str(), fileLastModified);
+				}
+			}
+			else if (uploadError)
 			{
 #if 0	// Temporary code to save files with upload errors and report successful uploads
 				String<MaxFilenameLength> newName;

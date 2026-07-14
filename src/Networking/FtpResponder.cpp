@@ -774,7 +774,12 @@ void FtpResponder::ProcessLine() noexcept
 			const char *_ecv_array const displayName = isCurrentDir ? "." : pathname;
 			String<MaxFilenameLength> location;
 			FileStore *_ecv_null f = nullptr;
-			if (MassStorage::CombineName(location.GetRef(), currentDirectory.c_str(), displayName) && MassStorage::DirectoryExists(location.c_str()))
+			// For the bare-MLST (current directory) case, use currentDirectory directly: combining it with
+			// a "." path segment produces something like "/gcodes/." which FatFs does not resolve as self.
+			const bool haveLocation = isCurrentDir
+										? (location.copy(currentDirectory.c_str()), true)
+										: MassStorage::CombineName(location.GetRef(), currentDirectory.c_str(), pathname);
+			if (haveLocation && MassStorage::DirectoryExists(location.c_str()))
 			{
 				const time_t modTime = MassStorage::GetLastModifiedTime(location.c_str());
 				outBuf->printf("250-Listing %s\r\n ", displayName);
@@ -1177,7 +1182,7 @@ void FtpResponder::ProcessLine() noexcept
 			Commit(responderState);
 		}
 		// abort current transfer
-		if (StringEqualsIgnoreCase(clientMessage, "ABOR"))
+		else if (StringEqualsIgnoreCase(clientMessage, "ABOR"))
 		{
 			CancelUpload();
 			CloseDataPort();
