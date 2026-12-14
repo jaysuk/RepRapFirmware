@@ -481,7 +481,7 @@ void DataTransfer::Init() noexcept
 	// Initialise transfer ready pin
 	SetPinMode(SbcTfrReadyPin, OUTPUT_LOW);
 
-#if HAS_LWIP_NETWORKING
+#if HAS_LWIP_NETWORKING && !TGBTC		// TG boards have their own static transfer buffers
 	// We are going try allocating the transfer buffer memory from the PBUF pool.
 	// In SAME70 builds we are relying on the PBUF pool size being large enough to accommodate both transfer buffers, because they must be in non-cached RAM.
 	InitAllocationFromPbufPool();				// we are not using a wired Ethernet interface on the Duet so we can use the PBUF pool memory

@@ -27,7 +27,13 @@ enum configValueType{
     cvModuleType
 };
 
-const uint32_t CVTLengths[] = {sizeof(Pin), sizeof(bool), sizeof(uint8_t), sizeof(uint16_t), sizeof(uint32_t), sizeof(float), MaxBoardNameLength, sizeof(DriverType), sizeof(NetworkModuleType)};
+#if HAS_WIFI_NETWORKING
+constexpr uint32_t ModuleTypeLength = sizeof(NetworkModuleType);
+#else
+constexpr uint32_t ModuleTypeLength = sizeof(uint8_t);		// no WiFi module settings
+#endif
+
+const uint32_t CVTLengths[] = {sizeof(Pin), sizeof(bool), sizeof(uint8_t), sizeof(uint16_t), sizeof(uint32_t), sizeof(float), MaxBoardNameLength, sizeof(DriverType), ModuleTypeLength};
 
 struct boardConfigEntry_t
 {

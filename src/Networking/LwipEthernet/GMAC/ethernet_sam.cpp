@@ -47,6 +47,8 @@
 # include <Hardware/SAME70/Ethernet/GmacInterface.h>
 #elif defined(__SAME54P20A__)
 # include <Hardware/SAME5x/Ethernet/GmacInterface.h>
+#elif defined(STM32H7)
+# include <Hardware/TGBTC/Ethernet/GmacInterface.h>
 #else
 # error Unsupported processor
 #endif

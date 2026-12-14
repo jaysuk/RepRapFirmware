@@ -106,6 +106,9 @@
 # else
 #  define ALTCP_MBEDTLS_SESSION_CACHE_SIZE  2	// must match MBEDTLS_SSL_CACHE_DEFAULT_MAX_ENTRIES
 # endif
+#elif defined(STM32H7)
+# define LWIP_ALTCP              1		// the socket code is written against the altcp API, used here without TLS
+# define LWIP_ALTCP_TLS          0
 #else
 # define LWIP_ALTCP              0
 # define LWIP_ALTCP_TLS          0

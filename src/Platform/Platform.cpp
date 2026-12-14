@@ -1291,6 +1291,8 @@ void Platform::InitialiseInterrupts() noexcept
 	// Set up the Ethernet interface priority here to because we have access to the priority definitions
 # if SAME70 || SAME5x
 	NVIC_SetPriority(GMAC_IRQn, NvicPriorityEthernet);
+# elif STM32H7
+	NVIC_SetPriority(ETH_IRQn, NvicPriorityEthernet);
 # else
 	NVIC_SetPriority(EMAC_IRQn, NvicPriorityEthernet);
 # endif

@@ -787,6 +787,7 @@ const NvicPriority NvicPriorityPins = 7;			// priority for GPIO pin interrupts -
 const NvicPriority NvicPriorityStep = 8;			// step interrupt is next highest, it can preempt most other interrupts
 const NvicPriority NvicPriorityUSB = 9;				// USB interrupt
 const NvicPriority NvicPriorityHSMCI = 9;			// HSMCI command complete interrupt
+const NvicPriority NvicPriorityEthernet = 9;		// priority for Ethernet interface
 const NvicPriority NvicPrioritySpi = 9;				// SPI is used for network transfers on Duet WiFi/Duet vEthernet
 const NvicPriority NvicPriorityTwi = 10;			// TWI is used to read endstop and other inputs on the DueXn
 #else

@@ -100,7 +100,16 @@ constexpr size_t NumFirmwareUpdateModules = 5;        // 3 modules, plus one for
 
 
 #define HAS_RTOSPLUSTCP_NETWORKING       0
-#define HAS_WIFI_NETWORKING              1
+// A board has either a WiFi module or (NETWORK=ETHERNET builds) an on-chip Ethernet MAC with an RMII PHY
+#ifdef TG_ETHERNET
+# define HAS_LWIP_NETWORKING             1
+# define HAS_WIFI_NETWORKING             0
+// RMII pins as wired on the Nucleo-144 boards: REF_CLK, MDIO, CRS_DV, MDC, RXD0, RXD1, TX_EN, TXD0, TXD1
+constexpr Pin EthernetRmiiPins[] = { PA_1, PA_2, PA_7, PC_1, PC_4, PC_5, PG_11, PG_13, PB_13 };
+constexpr Pin EthernetPhyResetPin = NoPin;	// the Nucleo PHY is reset with the microcontroller
+#else
+# define HAS_WIFI_NETWORKING             1
+#endif
 #define HAS_MASS_STORAGE                 1
 #define SUPPORT_TELNET                   0
 #define HAS_SBC_INTERFACE                1

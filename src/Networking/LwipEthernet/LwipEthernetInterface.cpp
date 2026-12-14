@@ -35,6 +35,8 @@
 # include <Hardware/SAME70/Ethernet/GmacInterface.h>
 #elif SAME5x
 # include <Hardware/SAME5x/Ethernet/GmacInterface.h>
+#elif STM32H7
+# include <Hardware/TGBTC/Ethernet/GmacInterface.h>
 #endif
 
 extern "C"

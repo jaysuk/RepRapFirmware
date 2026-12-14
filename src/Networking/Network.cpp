@@ -106,7 +106,9 @@ Network::Network(Platform& p) noexcept : platform(p)
 # elif defined(DUET_M)
 	interfaces[0] = new W5500Interface(p);
 # elif TGBTC
-#  if HAS_WIFI_NETWORKING
+#  if HAS_LWIP_NETWORKING
+	interfaces[0] = new LwipEthernetInterface(p);
+#  elif HAS_WIFI_NETWORKING
 	interfaces[0] = new WiFiInterface(p);
 #  else
 	interfaces[0] = nullptr;
