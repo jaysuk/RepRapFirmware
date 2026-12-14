@@ -13,6 +13,9 @@
 # include <Networking/HttpResponder.h>
 #endif
 #include "Platform.h"
+#if SUPPORT_ETHERCAT
+# include <Hardware/TGBTC/EtherCAT/EtherCat.h>
+#endif
 #include <GCodes/GCodeBuffer/GCodeBuffer.h>
 #include <PrintMonitor/PrintMonitor.h>
 #include <Tools/Tool.h>
@@ -1170,6 +1173,9 @@ void RepRap::EmergencyStop() noexcept
 	//platform->SetAtxPower(false);
 
 	move->EmergencyDisableDrivers();				// disable all local drivers - need to do this to ensure that any motor brakes are re-engaged
+#if SUPPORT_ETHERCAT
+	EtherCat::EmergencyStop();
+#endif
 
 #if SUPPORT_REMOTE_COMMANDS
 	if (!CanInterface::InExpansionMode())

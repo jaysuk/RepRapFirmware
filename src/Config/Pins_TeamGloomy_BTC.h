@@ -101,12 +101,19 @@ constexpr size_t NumFirmwareUpdateModules = 5;        // 3 modules, plus one for
 
 #define HAS_RTOSPLUSTCP_NETWORKING       0
 // A board has either a WiFi module or (NETWORK=ETHERNET builds) an on-chip Ethernet MAC with an RMII PHY
-#ifdef TG_ETHERNET
-# define HAS_LWIP_NETWORKING             1
-# define HAS_WIFI_NETWORKING             0
+// NETWORK=ETHERCAT builds use that MAC as an EtherCAT master instead, and have no networking
+#if defined(TG_ETHERNET) || defined(TG_ETHERCAT)
 // RMII pins as wired on the Nucleo-144 boards: REF_CLK, MDIO, CRS_DV, MDC, RXD0, RXD1, TX_EN, TXD0, TXD1
 constexpr Pin EthernetRmiiPins[] = { PA_1, PA_2, PA_7, PC_1, PC_4, PC_5, PG_11, PG_13, PB_13 };
 constexpr Pin EthernetPhyResetPin = NoPin;	// the Nucleo PHY is reset with the microcontroller
+#endif
+#if defined(TG_ETHERNET)
+# define HAS_LWIP_NETWORKING             1
+# define HAS_WIFI_NETWORKING             0
+#elif defined(TG_ETHERCAT)
+# define HAS_LWIP_NETWORKING             0
+# define HAS_WIFI_NETWORKING             0
+# define SUPPORT_ETHERCAT                1
 #else
 # define HAS_WIFI_NETWORKING             1
 #endif
@@ -115,8 +122,8 @@ constexpr Pin EthernetPhyResetPin = NoPin;	// the Nucleo PHY is reset with the m
 #define HAS_SBC_INTERFACE                1
 #define SUPPORTS_SBC_OVER_SPI            1
 #define SUPPORTS_SBC_OVER_USB            CORE_USES_TINYUSB
-#define SUPPORT_MQTT                     1
-#define SUPPORT_FTP                      1
+#define SUPPORT_MQTT                     (HAS_LWIP_NETWORKING || HAS_WIFI_NETWORKING)
+#define SUPPORT_FTP                      (HAS_LWIP_NETWORKING || HAS_WIFI_NETWORKING)
 #define SUPPORT_ACCELEROMETERS           1
 #define HAS_WRITER_TASK                  1
 #define SUPPORT_MODBUS_RTU               1

@@ -41,6 +41,7 @@ namespace NotifyIndices
 	constexpr uint32_t SbcInterface = FirstAvailableApp + 3;
 	constexpr uint32_t WiFi = FirstAvailableApp + 3;
 	constexpr uint32_t EthernetHardware = FirstAvailableApp + 3;
+	constexpr uint32_t EtherCat = FirstAvailableApp + 3;
 	constexpr uint32_t Laser = FirstAvailableApp + 3;
 	constexpr uint32_t TotalUsed = FirstAvailableApp + 4;
 }

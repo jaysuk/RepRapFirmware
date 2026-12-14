@@ -30,6 +30,9 @@
 #include <Hardware/ExceptionHandlers.h>
 #include <Networking/Network.h>
 #include <Version.h>
+#if SUPPORT_ETHERCAT
+# include <Hardware/TGBTC/EtherCAT/EtherCat.h>
+#endif
 
 #if SUPPORT_IOBITS
 # include <Platform/PortControl.h>
@@ -4807,6 +4810,12 @@ bool GCodes::HandleMcode(GCodeBuffer& gb, const StringRef& reply) THROWS(GCodeEx
 #endif
 
 #if HAS_WIFI_NETWORKING || NUM_ASYNC_CHANNELS != 0 || HAS_MASS_STORAGE || HAS_SBC_INTERFACE
+#if SUPPORT_ETHERCAT
+			case 7300:	// EtherCAT master
+				result = EtherCat::Configure(gb, reply);
+				break;
+#endif
+
 			case 997:	// Perform firmware update
 				result = UpdateFirmware(gb, reply);
 				break;

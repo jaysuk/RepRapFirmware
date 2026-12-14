@@ -31,6 +31,10 @@ namespace TaskPriority
 	constexpr unsigned int LaserPriority = 5;
 	constexpr unsigned int CanSenderPriority = 5;
 	constexpr unsigned int EthernetPriority = 5;
+#if SUPPORT_ETHERCAT
+	constexpr unsigned int EtherCatSetupPriority = 2;				// bus scan and configuration, which busy-waits for replies
+	constexpr unsigned int EtherCatCyclePriority = 6;				// the cyclic process data exchange
+#endif
 	constexpr unsigned int CanReceiverPriority = 6;
 	constexpr unsigned int Accelerometer = 6;
 	constexpr unsigned int CanClockPriority = 7;
